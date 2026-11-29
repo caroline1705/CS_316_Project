@@ -33,13 +33,14 @@ let page=1;
 const PAGE_SIZE=1;
 
 const link=(url,label)=>/^https?:\/\//i.test(url||'')?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`:'No link recorded';
-const fields=['cancer','regimen','subtype','age','size','address','state','county','income','otherIncome','expenses','children','ageGroup','missedHours','hourly','insurance','deductible','coinsurance','cap'];
-const numeric=['age','size','income','otherIncome','expenses','children','missedHours','hourly','deductible','coinsurance','cap'];
+const fields=['cancer','regimen','subtype','age','size','address','state','county','income','otherIncome','expenses','infants','toddlers','preschoolers','schoolAge','missedHours','hourly','insurance','deductible','coinsurance','cap'];
+const numeric=['age','size','income','otherIncome','expenses','infants','toddlers','preschoolers','schoolAge','missedHours','hourly','deductible','coinsurance','cap'];
+const AGE_LABELS={INFANT:'Infant',TODDLER:'Toddler',PRESCHOOL:'Preschool',SCHOOL_AGE:'School age'};
 const CASES=[
- {cancer:'BREAST',age:42,size:3,location:'durham_demo',income:54000,otherIncome:6000,expenses:3000,children:1,ageGroup:'PRESCHOOL',missedHours:4,hourly:22,insurance:'Private',deductible:1500,coinsurance:20,cap:7000},
- {cancer:'LUNG',age:72,size:2,location:'greenville_demo',income:0,otherIncome:29000,expenses:2000,children:0,ageGroup:'SCHOOL_AGE',missedHours:0,hourly:0,insurance:'Medicare',deductible:500,coinsurance:20,cap:9000},
- {cancer:'LYMPHOMA',age:20,size:1,location:'charlotte_demo',income:0,otherIncome:0,expenses:900,children:0,ageGroup:'PRESCHOOL',missedHours:0,hourly:0,insurance:'Uninsured',deductible:0,coinsurance:100,cap:0},
- {cancer:'PROSTATE',age:60,size:2,location:'raleigh_demo',income:220000,otherIncome:0,expenses:5000,children:0,ageGroup:'PRESCHOOL',missedHours:3,hourly:65,insurance:'Private',deductible:2000,coinsurance:20,cap:8000}
+ {cancer:'BREAST',age:42,size:3,location:'durham_demo',income:54000,otherIncome:6000,expenses:3000,infants:0,toddlers:0,preschoolers:1,schoolAge:0,missedHours:4,hourly:22,insurance:'Private',deductible:1500,coinsurance:20,cap:7000},
+ {cancer:'LUNG',age:72,size:2,location:'greenville_demo',income:0,otherIncome:29000,expenses:2000,infants:0,toddlers:0,preschoolers:0,schoolAge:0,missedHours:0,hourly:0,insurance:'Medicare',deductible:500,coinsurance:20,cap:9000},
+ {cancer:'LYMPHOMA',age:20,size:1,location:'charlotte_demo',income:0,otherIncome:0,expenses:900,infants:0,toddlers:0,preschoolers:0,schoolAge:0,missedHours:0,hourly:0,insurance:'Uninsured',deductible:0,coinsurance:100,cap:0},
+ {cancer:'PROSTATE',age:60,size:2,location:'raleigh_demo',income:220000,otherIncome:0,expenses:5000,infants:0,toddlers:0,preschoolers:0,schoolAge:0,missedHours:3,hourly:65,insurance:'Private',deductible:2000,coinsurance:20,cap:8000}
 ];
 const DATA={cancer_type:[],regimen:[],hospital:[],county:[]};
 const details=new Map();
@@ -131,10 +132,7 @@ async function loadCase(){
 function showFormErrors(errors){$('errors').hidden=!errors.length;$('errors').className='error';$('errors').innerHTML='<strong>Check the profile:</strong><ul>'+errors.map(e=>`<li>${esc(e)}</li>`).join('')+'</ul>';}
 function updateConditionalFields(){
  const uninsured=$('insurance').value==='Uninsured';
- const childcare=Number($('children').value)>0;
  for(const id of ['deductible','coinsurance','cap']){$(id).required=!uninsured;$(id).disabled=uninsured;}
- $('childcareAgeField').hidden=!childcare;
- $('ageGroup').required=childcare;$('ageGroup').disabled=!childcare;
  const lostPay=Number($('missedHours').value)>0;
  $('hourlyPayField').hidden=!lostPay;
  $('hourly').required=lostPay;$('hourly').disabled=!lostPay;
@@ -142,7 +140,7 @@ function updateConditionalFields(){
   const label=document.querySelector(`label[for="${el.id}"]`);if(label)label.classList.toggle('required-label',el.required&&!el.disabled);
  }
 }
-function readProfile(){const p=Object.fromEntries(fields.map(k=>[k,numeric.includes(k)?($(k).value.trim()===''?NaN:Number($(k).value)):$(k).value]));p.distances=HOSPITAL_IDS.map(h=>$('distance_'+h).value.trim()===''?NaN:Number($('distance_'+h).value));if(!(p.missedHours>0))p.hourly=0;p.addressId=resolvedAddress?.address_id;p.city=resolvedAddress?.city;p.distanceSource=resolvedAddress?.source;p.distanceOverrides=HOSPITAL_IDS.some((h,i)=>p.distances[i]!==resolvedAddress?.distances_miles[h]);return p;}
+function readProfile(){const p=Object.fromEntries(fields.map(k=>[k,numeric.includes(k)?($(k).value.trim()===''?NaN:Number($(k).value)):$(k).value]));p.distances=HOSPITAL_IDS.map(h=>$('distance_'+h).value.trim()===''?NaN:Number($('distance_'+h).value));if(!(p.missedHours>0))p.hourly=0;p.childrenByAge={INFANT:p.infants,TODDLER:p.toddlers,PRESCHOOL:p.preschoolers,SCHOOL_AGE:p.schoolAge};p.children=p.infants+p.toddlers+p.preschoolers+p.schoolAge;p.addressId=resolvedAddress?.address_id;p.city=resolvedAddress?.city;p.distanceSource=resolvedAddress?.source;p.distanceOverrides=HOSPITAL_IDS.some((h,i)=>p.distances[i]!==resolvedAddress?.distances_miles[h]);return p;}
 async function run(){
  const version=profileVersion;
  setBusy(true);showFormErrors([]);
@@ -243,7 +241,7 @@ function render(){
 <summary>Medical baseline, formulas, rates & treatment phases</summary>
 <p>Fictional full-course baseline: <strong>${esc(money(r.baseline))}</strong>, the midpoint of ${esc(money(r.price.standard_charge_min))}–${esc(money(r.price.standard_charge_max))}. Source table: ${esc(r.price.source_table)}; package ID: ${esc(r.price.treatment_id)}; type: ${esc(r.price.treatment_type)}. All amounts are USD per full course.</p>
 <p>${esc(r.med.assumption)} Deductible component: ${esc(money(r.med.deductible))}; coinsurance before cap: ${esc(money(r.med.coinsurance))}. Insured estimate = min(remaining cap, deductible + remaining baseline × coinsurance).</p>
-<p>Travel: ${r.summary.visits} × 2 × ${esc(r.distance)} × ${r.mileage.cents_per_mile}¢. Overnight stays: ${esc(r.nights)}; nightly lodging ${money(r.lodging.lodging)} + meals ${money(r.lodging.meals)} (${r.lodging.county==='STANDARD'?'state fallback':'county rate'}). Childcare: ${money(r.care.weekly_price)} weekly / 5 × ${esc(current.profile.children)} × ${r.summary.visits} (${esc(r.care.county)}, ${r.care.study_year}${r.care.county==='STANDARD'?', median fallback':''}).</p>
+<p>Travel: ${r.summary.visits} × 2 × ${esc(r.distance)} × ${r.mileage.cents_per_mile}¢. Overnight stays: ${esc(r.nights)}; nightly lodging ${money(r.lodging.lodging)} + meals ${money(r.lodging.meals)} (${r.lodging.county==='STANDARD'?'state fallback':'county rate'}). Childcare (${esc(r.care.county)}, ${r.care.study_year}${r.care.county==='STANDARD'?', median fallback':''}): ${r.care.by_age.length?r.care.by_age.map(c=>`${esc(AGE_LABELS[c.age_group])} × ${c.children}: ${money(c.weekly_price)} weekly / 5 × ${r.summary.visits} = ${money(c.cost)}`).join('; '):'none'}.</p>
 <p>Lost wages: ${r.summary.visits} × ${esc(current.profile.missedHours)} hours × ${esc(money(current.profile.hourly))}. Income period: ${r.summary.weeks}/52 of annual income; monthly expenses use the same period.</p>${phaseTable(current.profile.regimen)}</details>
 <h3 style="margin-top:18px">${aid.length} potential assistance matches${aidText?' after text filter':''}</h3>
 <p class="small">Screened against diagnosis, known subtype, age, insurance, FPL and grouped residence/treatment geography. Additional requirements and funding availability need review. Awards are not subtracted from cost.</p>${aid.length?aid.map(aidCard).join(''):'<p>No potential assistance matches for this profile and assistance filter. See exclusions below.</p>'}<details class="debug">
