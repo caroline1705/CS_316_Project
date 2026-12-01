@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS hospital_price (
     count_raw TEXT,
     median_amount REAL,
     percentile_10 REAL,
-    percentile_90 REAL
+    percentile_90 REAL,
     minimum_charge REAL,
     maximum_charge REAL,
     UNIQUE (hospital_id, record_id),
