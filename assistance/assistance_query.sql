@@ -20,6 +20,6 @@ SELECT
       WHERE i.program_id = p.program_id) AS accepted_insurance_types
 FROM assistance_program AS p
 JOIN assistance_program_cancer AS c ON c.program_id = p.program_id
-WHERE c.cancer_type = ? OR c.cancer_type = 'Any'
+WHERE UPPER(c.cancer_type) = UPPER(?) OR c.cancer_type = 'Any'
 ORDER BY p.program_name, c.cancer_type, c.cancer_subtype;
 
