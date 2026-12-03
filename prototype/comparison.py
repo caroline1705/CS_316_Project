@@ -24,11 +24,26 @@ def rows(conn, sql, params=()):
     return [dict(zip(names, row)) for row in cursor.fetchall()]
 
 
+AGE_FIELDS = {'infants': 'INFANT', 'toddlers': 'TODDLER',
+              'preschoolers': 'PRESCHOOL', 'schoolAge': 'SCHOOL_AGE'}
+
+
+def children_by_age(profile):
+    """Children needing care per age group, e.g. {'INFANT': 1, 'SCHOOL_AGE': 2}."""
+    return {group: int(profile[field]) for field, group in AGE_FIELDS.items()}
+
+
 def validate(conn, profile):
     if not isinstance(profile, dict):
         return ['Submit a household profile as a JSON object.']
+    # Older clients sent one count plus one age group; convert that to per-age counts.
+    if not any(f in profile for f in AGE_FIELDS) and 'children' in profile:
+        group = profile.get('ageGroup') or 'PRESCHOOL'
+        for field, g in AGE_FIELDS.items():
+            profile[field] = profile['children'] if g == group else 0
     errors = []
-    limits = [('age', 0, 120), ('size', 1, 20), ('children', 0, 10),
+    limits = [('age', 0, 120), ('size', 1, 20),
+              ('infants', 0, 10), ('toddlers', 0, 10), ('preschoolers', 0, 10), ('schoolAge', 0, 10),
               ('income', 0, 1e9), ('otherIncome', 0, 1e9), ('expenses', 0, 1e7),
               ('deductible', 0, 1e7), ('cap', 0, 1e7), ('coinsurance', 0, 100),
               ('missedHours', 0, 24), ('hourly', 0, 10000)]
@@ -42,14 +57,14 @@ def validate(conn, profile):
         value = profile.get(key)
         if not number(value) or not low <= value <= high:
             errors.append(f'{key} must be a number between {low:g} and {high:g}.')
-    for key in ('age', 'size', 'children'):
+    for key in ('age', 'size', *AGE_FIELDS):
         value = profile.get(key)
         if not number(value) or int(value) != value:
             errors.append(f'{key} must be a whole number.')
     for key in ('cancer', 'regimen', 'state', 'county', 'address', 'addressId', 'insurance'):
         if not isinstance(profile.get(key), str) or not profile[key].strip():
             errors.append(f'{key} is required.')
-    for key in ('subtype', 'ageGroup'):
+    for key in ('subtype',):
         if key in profile and not isinstance(profile[key], str):
             errors.append(f'{key} must be text.')
     distances = profile.get('distances')
@@ -58,14 +73,15 @@ def validate(conn, profile):
         errors.append('Enter a one-way distance from 0 to 2,000 miles for every hospital.')
     if errors:
         return errors
+    profile['children'] = sum(int(profile[f]) for f in AGE_FIELDS)
+    if profile['children'] > 10:
+        errors.append('At most 10 children needing care in total.')
     if profile['children'] >= profile['size']:
         errors.append('Children needing care must be fewer than household members (including the patient).')
     if profile['state'] != 'NC':
         errors.append('This prototype supports North Carolina residents only.')
     if profile['insurance'] not in ('Private', 'Medicare', 'Medicaid', 'Uninsured'):
         errors.append('Select a supported insurance category.')
-    if profile['children'] > 0 and profile.get('ageGroup') not in ('INFANT', 'TODDLER', 'PRESCHOOL', 'SCHOOL_AGE'):
-        errors.append('Select a childcare age group.')
     if not conn.execute('SELECT 1 FROM regimen WHERE regimen_id=? AND cancer_id=?',
                         (profile['regimen'], profile['cancer'])).fetchone():
         errors.append('Select a regimen for this diagnosis.')
@@ -145,8 +161,7 @@ def compare(conn, profile, prices, address_ids):
     if profile.get('addressId') not in address_ids:
         return {'errors': ['Select a predefined test address.']}
     p = dict(profile)
-    if p['children'] == 0 and p.get('ageGroup') not in ('INFANT', 'TODDLER', 'PRESCHOOL', 'SCHOOL_AGE'):
-        p['ageGroup'] = 'PRESCHOOL'
+    kids = children_by_age(p)
     if p['missedHours'] == 0:
         p['hourly'] = 0
     if p['insurance'] == 'Uninsured':
@@ -167,8 +182,7 @@ def compare(conn, profile, prices, address_ids):
             return {'errors': [f"Missing test price for {h['name']} / {p['regimen']}."]}
         distance = p['distances'][HOSPITAL_IDS.index(h['hospital_id'])]
         indirect = indirect_costs(conn, p['regimen'], distance, h['county'],
-                                  num_children=p['children'], home_county=p['county'],
-                                  age_group=p.get('ageGroup') or 'PRESCHOOL',
+                                  home_county=p['county'], children_by_age=kids,
                                   as_of=DEMO_DATE, fiscal_year=2027)
         baseline = money((price['standard_charge_min'] + price['standard_charge_max']) / 2)
         med = medical(baseline, p)
@@ -186,8 +200,7 @@ def compare(conn, profile, prices, address_ids):
         eligible = p['age'] >= minimum_age
         reason = (f'Passes fictional age rule ({minimum_age}+); diagnosis offering assumed for demo. Clinical suitability and network status need confirmation.'
                   if eligible else f'Fails fictional adult program age rule ({minimum_age}+).')
-        care_year = conn.execute("SELECT MAX(study_year) FROM childcare_price WHERE state='NC' AND provider='CENTER' AND age_group=?",
-                                 (p.get('ageGroup') or 'PRESCHOOL',)).fetchone()[0]
+        care_year = conn.execute("SELECT MAX(study_year) FROM childcare_price WHERE state='NC' AND provider='CENTER'").fetchone()[0]
         results.append({**h, 'eligible': eligible, 'eligibilityReason': reason,
                         'distance': distance, 'price': price, 'baseline': baseline, 'med': med,
                         'medicalMin': med_min, 'medicalMax': med_max, 'costs': costs, 'total': total,
@@ -197,7 +210,8 @@ def compare(conn, profile, prices, address_ids):
                         'lodging': dict(county='STANDARD' if indirect['lodging_is_standard'] else h['county'],
                                         lodging=indirect['lodging_rate'], meals=indirect['meals_rate']),
                         'care': dict(county='STANDARD' if indirect['childcare_is_median'] else p['county'],
-                                     weekly_price=indirect['childcare_weekly'], study_year=care_year),
+                                     weekly_price=indirect['childcare_weekly'], study_year=care_year,
+                                     by_age=indirect['childcare_by_age']),
                         'mileage': dict(cents_per_mile=indirect['cents_per_mile']),
                         'courseIncome': course_income, 'budget': budget,
                         'gap': money(max(0, total - budget)),

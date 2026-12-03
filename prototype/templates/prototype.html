@@ -163,20 +163,25 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px soli
 <input id="otherIncome" type="number" min="0" step="0.01" required>
 <label for="expenses">Usual monthly household expenses ($)</label>
 <input id="expenses" type="number" min="0" step="0.01" required>
+<p class="small prototype-note">Children needing care during hospital visits, by age:</p>
 <div class="row">
 <div>
-<label for="children">Children needing care</label>
-<input id="children" type="number" min="0" max="10" step="1" required>
+<label for="infants">Infants (0–2)</label>
+<input id="infants" type="number" min="0" max="10" step="1" required>
 </div>
-<div id="childcareAgeField" hidden>
-<label for="ageGroup">Childcare age group</label>
-<select id="ageGroup">
-<option value="">Please Select</option>
-<option value="INFANT">Infant</option>
-<option value="TODDLER">Toddler</option>
-<option value="PRESCHOOL">Preschool</option>
-<option value="SCHOOL_AGE">School age</option>
-</select>
+<div>
+<label for="toddlers">Toddlers (2–3)</label>
+<input id="toddlers" type="number" min="0" max="10" step="1" required>
+</div>
+</div>
+<div class="row">
+<div>
+<label for="preschoolers">Preschoolers (3–5)</label>
+<input id="preschoolers" type="number" min="0" max="10" step="1" required>
+</div>
+<div>
+<label for="schoolAge">School age (5+)</label>
+<input id="schoolAge" type="number" min="0" max="10" step="1" required>
 </div>
 </div>
 <div class="row">
@@ -189,7 +194,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px soli
 <input id="hourly" type="number" min="0" step="0.01" required>
 </div>
 </div>
-<p class="small prototype-note">All children use one age group. Lost wages are added to cost; gross income remains unchanged to avoid counting the loss twice.</p>
+<p class="small prototype-note">Each child is priced by age group. Lost wages are added to cost; gross income remains unchanged to avoid counting the loss twice.</p>
 </fieldset>
 </section>
 <section>
@@ -274,7 +279,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px soli
 <section class="prototype-note">
 <h2>Data & model notes</h2>
 <p>Demo rate date: November 4, 2026. Results are calculated by the local server from the seeded database. FPL: 2026 team seed. Medical mileage: latest seeded rate on snapshot date. Lodging: FY2027. Childcare: latest seeded DOL study year (2022 dollars, not inflation-adjusted). Treatment course lengths and visits come from the existing SQL query.</p>
-<p>Travel = visits × round-trip miles × medical mileage allowance (a proxy, not fuel receipts). One hotel night plus meals per visit at 100+ one-way miles. Childcare = visits × children × weekly county price ÷ 5. General living expenses reduce available income; they are not added again to treatment costs. No geocoding, parking, tolls, companion travel, clinical stage verification, insurance network lookup, or benefit-year resets.</p>
+<p>Travel = visits × round-trip miles × medical mileage allowance (a proxy, not fuel receipts). One hotel night plus meals per visit at 100+ one-way miles. Childcare = visits × (each child's weekly county price for their age group) ÷ 5. General living expenses reduce available income; they are not added again to treatment costs. No geocoding, parking, tolls, companion travel, clinical stage verification, insurance network lookup, or benefit-year resets.</p>
 <p>Assistance entries retain source and application links from the repository. Fund availability, free-text requirements, and documentation need manual verification, including entries marked closed in their notes. Unknown subtype remains a potential match. A failed explicit rule is shown under exclusions.</p>
 <details class="debug">
 <summary>Fixture definitions and database counts</summary>
