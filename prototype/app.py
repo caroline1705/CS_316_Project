@@ -17,6 +17,15 @@ from prototype.address import load_addresses
 from prototype.comparison import CANCER_NAMES, DEMO_DATE, HOSPITAL_IDS, PROFILES, compare, rows
 from assistance import assistance as assistance_backend
 import household.app as household_api
+from pricing.treatment_cost import calculate_preliminary_regimen_cost
+from pricing.drug_cost import SELECTED_DRUG_RECORDS
+SUPPORTED_REAL_PRICING_REGIMENS = [
+    "BREAST_ACT_H",
+    "LUNG_CRT_DURVA",
+    "CRC_FOLFOX",
+    "PROSTATE_RT_ADT",
+    "DLBCL_RCHOP"
+]
 
 app = household_api.app
 app.jinja_loader = ChoiceLoader([FileSystemLoader(HERE / 'templates'), app.jinja_loader])
@@ -90,6 +99,94 @@ def prototype_info():
         return jsonify(snapshot=DEMO_DATE, source='Live API responses from the local SQLite database; team SQL seeds',
                        counts=counts, fictionalPrices=prices(conn), fictionalHospitalRules=PROFILES,
                        fictionalAddresses=load_addresses(HOSPITAL_IDS), hospitalIds=HOSPITAL_IDS)
+
+
+
+@app.get('/api/real-pricing')
+def real_pricing():
+    regimen_id = request.args.get('regimen')
+    hospital_id = request.args.get('hospital')
+    payer_name = request.args.get('payer')
+    plan_name = request.args.get('plan')
+
+    if not regimen_id or not hospital_id or not payer_name or not plan_name:
+        return jsonify(
+            error='regimen, hospital, payer, and plan are required'
+        ), 400
+
+    if regimen_id not in SUPPORTED_REAL_PRICING_REGIMENS:
+        return jsonify(
+            error='Real pricing estimates are not yet supported for this regimen'
+        ), 404
+
+    pricing_key = (hospital_id, payer_name, plan_name)
+
+    if pricing_key not in SELECTED_DRUG_RECORDS:
+        return jsonify(
+            error='Real pricing estimates are not yet available for this hospital and insurance plan'
+        ), 404
+
+    result = calculate_preliminary_regimen_cost(
+        regimen_id=regimen_id,
+        hospital_id=hospital_id,
+        payer_name=payer_name,
+        plan_name=plan_name
+    )
+
+    if not result["phases"]:
+        return jsonify(error='No matching regimen found'), 404
+
+    if not any(
+        phase["components"] for phase in result["phases"]
+    ):
+        return jsonify(error='No matching pricing records found'), 404
+
+    pricing_sources = {
+        "UNC": "Published UNC Hospitals price transparency data",
+        "DUKE": "Published Duke Hospital price transparency data",
+        "WFB": "Published North Carolina Baptist Hospital price transparency data",
+        "LEVINE": "Published Carolinas Medical Center price transparency data",
+        "ECU": "Published ECU Health Medical Center and Beaufort campus price transparency data (campus-specific applicability and billing classification are unverified)"
+    }
+
+    result["source"] = pricing_sources.get(
+        hospital_id,
+        f"Published {hospital_id} hospital price transparency data"
+    )
+
+
+    result["pricing_limitations"] = [
+        "Estimates use hospital-specific reference insurance plans rather than the patient's actual insurance coverage.",
+        "Reference insurance plans are not necessarily equivalent across hospitals.",
+        "Estimates represent modeled treatment components rather than comprehensive treatment costs.",
+        "Additional administration, supportive care, diagnostic, and other medical expenses may apply.",
+        "Drug reimbursement units and package-based pricing assumptions are not independently verified.",
+        "Estimates do not represent patient-specific out-of-pocket costs."
+    ]
+
+    if regimen_id == "CRC_FOLFOX" and hospital_id in ("UNC", "LEVINE"):
+        result["pricing_limitations"].append(
+            "The reimbursement basis for published fluorouracil prices is unverified and may contribute to substantial differences between hospitals."
+        )
+
+    return jsonify(result)
+
+
+
+@app.get('/api/real-pricing-options')
+def real_pricing_options():
+    options = []
+
+    for regimen_id in SUPPORTED_REAL_PRICING_REGIMENS:
+        for hospital_id, payer_name, plan_name in SELECTED_DRUG_RECORDS:
+            options.append({
+                "regimen_id": regimen_id,
+                "hospital_id": hospital_id,
+                "payer_name": payer_name,
+                "plan_name": plan_name
+            })
+
+    return jsonify(options)
 
 
 @app.post('/api/compare')

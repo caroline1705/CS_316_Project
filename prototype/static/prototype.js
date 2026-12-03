@@ -46,6 +46,9 @@ const details=new Map();
 const norm=s=>String(s??'').trim().toLowerCase();
 let HOSPITAL_IDS=[];
 let current=null, resolvedAddress=null, profileVersion=0, regimenVersion=0, detailVersion=0;
+let realPricingByHospital = {};
+let realPricingErrorsByHospital = {};
+let realPricingOptions = [];
 function setBusy(busy,message='Calculating treatment costs…'){
  $('load').disabled=busy;$('compareButton').disabled=busy;
  $('requestStatus').hidden=!busy;$('requestStatus').textContent=message;
@@ -149,10 +152,45 @@ async function run(){
  try {
   if(resolvedAddress?.address_id!==$('location').value) await setLocation();
   if(version!==profileVersion)return;
-  const result=await requestAPI('/api/compare',{body:readProfile()});
+  const result = await requestAPI('/api/compare', {body: readProfile()});
   await fetchDetail(result.profile.regimen);
-  if(version!==profileVersion)return;
-  current=result;page=1;$('searchOutput').hidden=false;$('stale').hidden=true;
+
+  const pricingResults = {};
+const pricingErrors = {};
+
+const supportedOptions = realPricingOptions.filter(
+    option => option.regimen_id === result.profile.regimen
+);
+
+await Promise.all(supportedOptions.map(async option => {
+    try {
+        pricingResults[option.hospital_id] = await requestAPI(
+            '/api/real-pricing',
+            {
+                query: {
+                    regimen: option.regimen_id,
+                    hospital: option.hospital_id,
+                    payer: option.payer_name,
+                    plan: option.plan_name
+                }
+            }
+        );
+    } catch (error) {
+        pricingErrors[option.hospital_id] = error.message;
+    }
+}));
+
+if (version !== profileVersion) return;
+
+realPricingByHospital = pricingResults;
+realPricingErrorsByHospital = pricingErrors;
+
+  if (version !== profileVersion) return;
+
+  current = result;
+  page = 1;
+  $('searchOutput').hidden = false;
+  $('stale').hidden = true;
  const f=result.finances;
  $('financial').innerHTML=`<div class="metrics">
 <div class="metric">Annual gross income<strong>${esc(money(f.annual))}</strong>
@@ -200,8 +238,17 @@ function render(){
  const aid=r.assistance.filter(a=>!a.reasons.length&&hasAid(a)), excluded=r.assistance.filter(a=>a.reasons.length&&hasAid(a));
  const labels={medical:'Medical out of pocket',travel:'Round-trip transportation',lodging:'Overnight lodging',meals:'Meals during overnight stays',childcare:'Childcare',lostWages:'Lost wages'};
  const regimen=DATA.regimen.find(x=>x.regimen_id===current.profile.regimen);
+ const realPricing = realPricingByHospital[r.hospital_id];
+
+ const realPricingError = realPricingErrorsByHospital[r.hospital_id];
+
+ const supportsRealPricing = realPricingOptions.some(
+     option =>
+         option.hospital_id === r.hospital_id &&
+         option.regimen_id === current.profile.regimen
+ );
  return `<article>
-<span class="badge">Display #${(page-1)*PAGE_SIZE+i+1} · financial rank #${current.results.indexOf(r)+1}</span>
+<span class="badge">Display #${(page-1)*PAGE_SIZE+i+1} · simulated financial rank #${current.results.indexOf(r)+1}</span>
 <span class="badge ${r.eligible?'':'warn'}">${esc(r.eligible?'Passes sample rules':'Does not pass sample rules')}</span>
 <h2>${esc(r.name)}</h2>
 <p>${esc(r.city)}, NC · ${esc(r.county)} County · ${esc(r.distance)} sample one-way miles</p>
@@ -209,6 +256,255 @@ function render(){
 <strong>${esc(regimen.name)}</strong>
 <br>${r.summary.visits} visits over ${r.summary.weeks} weeks (~${r.months.toFixed(1)} months). <span class="prototype-note">${esc(r.eligibilityReason)}</span>
 </p>
+${supportsRealPricing ? `
+<div class="real-pricing-section">
+<h3 style="font-size: 1.4rem; font-weight: 700; margin: 18px 0 12px;">
+    Hospital Treatment Pricing Estimates
+</h3>
+
+${realPricing ? `
+<p>
+Source: ${esc(realPricing.source)}.
+Selected reference insurance plan:
+${esc(realPricing.payer_name)} — ${esc(realPricing.plan_name)}.
+This reference plan is not necessarily the patient's insurance plan.
+The estimates use a representative patient weighing 70 kg and measuring
+170 cm tall, with representative drug dosing and billing assumptions.
+</p>
+
+${realPricing.combined_minimum != null ? `
+<div class="metrics">
+    <div class="metric">
+        Published-price subtotal minimum
+        <strong>${money(realPricing.combined_minimum)}</strong>
+    </div>
+
+    <div class="metric">
+        Published-price subtotal maximum
+        <strong>${money(realPricing.combined_maximum)}</strong>
+    </div>
+</div>
+` : ''}
+
+${realPricing.contains_imputed_pricing ? `
+<p class="small">
+    ${realPricing.imputed_drug_components.map(drug => `
+        ${esc(drug.drug_name)} pricing was estimated using the median
+        normalized price across ${esc(drug.num_source_hospitals)}
+        other hospitals because usable pricing was unavailable
+        at the selected hospital.
+    `).join(' ')}
+</p>
+
+<div class="metrics">
+    <div class="metric">
+        Supplemented subtotal minimum
+        <strong>${money(realPricing.supplemented_combined_minimum)}</strong>
+    </div>
+
+    <div class="metric">
+        Supplemented subtotal maximum
+        <strong>${money(realPricing.supplemented_combined_maximum)}</strong>
+    </div>
+
+    <div class="metric">
+        Imputed drug costs
+        <strong>${money(realPricing.imputed_drug_cost)}</strong>
+    </div>
+</div>
+` : ''}
+
+<h4>Cost Breakdown</h4>
+
+<div class="metrics">
+    <div class="metric">
+        Procedure subtotal minimum
+        <strong>${money(realPricing.partial_minimum)}</strong>
+    </div>
+
+    <div class="metric">
+        Procedure subtotal maximum
+        <strong>${money(realPricing.partial_maximum)}</strong>
+    </div>
+
+    ${realPricing.drug_costs?.partial_illustrative_drug_cost != null ? `
+    <div class="metric">
+        Published-price drug subtotal
+        <strong>${money(realPricing.drug_costs.partial_illustrative_drug_cost)}</strong>
+    </div>
+    ` : ''}
+
+    ${realPricing.contains_imputed_pricing ? `
+    <div class="metric">
+        Supplemented drug subtotal
+        <strong>${money(realPricing.supplemented_drug_subtotal)}</strong>
+    </div>
+    ` : ''}
+</div>
+
+<p class="small">
+The combined figures are illustrative partial estimates, not verified
+complete treatment costs or patient out-of-pocket expenses.
+${esc(realPricing.drug_costs?.pricing_assumption || 'Drug pricing assumptions are unavailable')}.
+Drug quantities are rounded up to whole assumed pricing units for each
+administration, without vial sharing or dose adjustments.
+Procedure costs include only components with suggested quantities and
+may include overlapping administration encounters. Additional services
+and unresolved billing quantities are excluded.
+Reference insurance plans and pricing assumptions may differ between hospitals.
+</p>
+
+${realPricing.drug_costs && realPricing.drug_costs.drugs.length > 0 ? `
+<details style="margin-top: 16px;">
+    <summary style="font-size: 1.1rem; font-weight: 700; cursor: pointer;">
+        View Individual Drug Costs
+    </summary>
+
+    <div style="padding: 12px 0;">
+        ${realPricing.drug_costs.drugs.map(drug => {
+            const isBillingUnit = drug.pricing_model === 'billing_unit';
+
+            const unitLabel = isBillingUnit
+                ? 'billing unit'
+                : 'package';
+
+            const quantityLabel = isBillingUnit
+                ? 'billing units'
+                : 'packages';
+
+            return `
+                <div style="padding: 10px 0; border-bottom: 1px solid #ddd;">
+                    <strong>${esc(drug.drug_name)}</strong>
+
+                    <p>Billing code: ${esc(drug.billing_code || drug.code)}</p>
+
+                    ${drug.billing_code && drug.billing_code !== drug.code ? `
+                        <p>Original treatment mapping: ${esc(drug.code)}</p>
+                    ` : ''}
+
+                    <p>Hospital pricing record: ${esc(drug.record_id)}</p>
+
+                    <p>Published description: ${esc(drug.description)}</p>
+
+                    <p>Assumed ${unitLabel} size: ${esc(drug.unit_mg)} mg</p>
+
+                    <p>Pricing methodology: ${esc(drug.pricing_methodology)}</p>
+
+                    <p>Illustrative ${quantityLabel}: ${esc(drug.quantity)}</p>
+
+                    <p>Negotiated price per assumed ${unitLabel}: ${money(drug.unit_price)}</p>
+
+                    <p>
+                        Illustrative drug cost:
+                        <strong>${money(drug.illustrative_cost)}</strong>
+                    </p>
+                </div>
+            `;
+        }).join('')}
+    </div>
+</details>
+` : ''}
+<details style="margin-top: 16px;">
+    <summary style="font-size: 1.1rem; font-weight: 700; cursor: pointer;">
+        View Individual Billing Codes and Negotiated Prices
+    </summary>
+
+    <div style="padding: 12px 0;">
+        ${realPricing.phases.map(phase => `
+            <div style="margin-bottom: 20px;">
+                <h4 style="font-size: 1.1rem; font-weight: 700;">
+                    Phase ${esc(phase.phase_no)}: ${esc(phase.treatment_name)}
+                </h4>
+
+                <p>Scheduled visits: ${esc(phase.scheduled_visits)}</p>
+
+                ${(phase.components || []).map(component => `
+                    <div style="padding: 10px 0; border-bottom: 1px solid #ddd;">
+                        <strong>${esc(component.component_name || component.code)}</strong>
+
+                        <p>
+                            Billing code: ${esc(component.billing_code || component.code)}
+                            (${esc(component.code_type)})
+                        </p>
+
+                        ${component.billing_code && component.billing_code !== component.code ? `
+                            <p>Original treatment mapping: ${esc(component.code)}</p>
+                        ` : ''}
+
+                        ${component.pricing_basis === 'alternative_procedure_scenario' ? `
+                            <p>Pricing basis: Revised 2026 radiation delivery code</p>
+                        ` : ''}
+
+                        ${component.pricing_basis === 'legacy_procedure_proxy' ? `
+                            <p>Pricing basis: Legacy radiation delivery code</p>
+                        ` : ''}
+
+                        ${component.pricing_limitations ? `
+                            <p class="small">${esc(component.pricing_limitations)}</p>
+                        ` : ''}
+                        <p>
+                            Billing frequency: ${esc(component.billing_frequency)}
+                        </p>
+
+                        <p>
+                            Suggested quantity:
+                            ${component.billing_frequency === 'dose_dependent'
+                                ? 'Calculated separately in individual drug costs'
+                                : component.billing_frequency === 'conditional'
+                                    ? 'Not routinely included'
+                                    : component.suggested_quantity == null
+                                        ? 'Requires verification'
+                                        : esc(component.suggested_quantity)}
+                        </p>
+
+                        <p>
+                            Negotiated price range:
+                            ${component.minimum_price == null
+                                ? 'Unavailable'
+                                : money(component.minimum_price)}
+                            –
+                            ${component.maximum_price == null
+                                ? 'Unavailable'
+                                : money(component.maximum_price)}
+                        </p>
+
+                        <p>
+                            Illustrative component cost:
+                            ${component.billing_frequency === 'dose_dependent'
+                                ? 'See drug cost estimates'
+                                : component.cost_status === 'conditional_not_included'
+                                    ? 'Not included in subtotal'
+                                    : component.minimum_cost == null
+                                        ? 'Unable to estimate'
+                                        : money(component.minimum_cost) + ' – ' + money(component.maximum_cost)}
+                        </p>
+
+                        ${component.conditional_reason ? `
+                            <p class="small">${esc(component.conditional_reason)}</p>
+                        ` : ''}
+                    </div>
+                `).join('')}
+            </div>
+        `).join('')}
+    </div>
+</details>
+
+<p class="small">
+These records are not verified patient out-of-pocket estimates.
+Drug quantities and billing frequencies require additional validation.
+</p>
+` : `
+<p>${esc(realPricingError || 'Published hospital pricing data is unavailable.')}</p>
+`}
+
+</div>
+` : `
+<p class="small">
+    Published treatment pricing estimates are not yet available
+    for this hospital and regimen.
+</p>
+`}
+
 <div class="metrics">
 <div class="metric">Total course burden<strong>${esc(money(r.total))}</strong>
 <small>Course range: ${esc(money(r.totalMin))}–${esc(money(r.totalMax))}</small>
@@ -258,10 +554,16 @@ function render(){
 }
 function clearFilters(){for(const id of ['hospitalFilter','maxDistance','maxCost','aidType'])$(id).value='';$('eligibility').value='';$('sort').value='';page=1;render();}
 async function initialize(){
- const [cancers,hospitals,counties,addresses,info]=await Promise.all([
-  requestAPI('/api/cancers'),requestAPI('/api/hospitals'),requestAPI('/api/nc-counties'),
-  requestAPI('/api/addresses'),requestAPI('/api/prototype-info')
- ]);
+ const [cancers, hospitals, counties, addresses, info, pricingOptions] = await Promise.all([
+    requestAPI('/api/cancers'),
+    requestAPI('/api/hospitals'),
+    requestAPI('/api/nc-counties'),
+    requestAPI('/api/addresses'),
+    requestAPI('/api/prototype-info'),
+    requestAPI('/api/real-pricing-options')
+]);
+
+realPricingOptions = pricingOptions;
  DATA.cancer_type=cancers;DATA.hospital=hospitals;DATA.county=counties;HOSPITAL_IDS=info.hospitalIds;
  $('cancer').innerHTML=placeholder()+cancers.map(c=>option(c.cancer_id,c.name)).join('');
  $('location').innerHTML=placeholder()+addresses.map(a=>option(a.address_id,a.street_address+', '+a.city+', '+a.state+' ('+a.county+' County)')).join('');

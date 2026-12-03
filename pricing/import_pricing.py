@@ -1,4 +1,4 @@
-
+import argparse
 import csv
 import sqlite3
 from pathlib import Path
@@ -7,8 +7,6 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
 DB = ROOT / "household" / "curebase.db"
-PRICES_FILE = ROOT / "data" / "processed" / "unc_prices.csv"
-CODES_FILE = ROOT / "data" / "processed" / "unc_price_codes.csv"
 
 BATCH_SIZE = 5000
 
@@ -56,29 +54,43 @@ NUMERIC_COLUMNS = [
 def clean_value(value):
     if value is None or value.strip() == "":
         return None
+
     return value.strip()
 
 
-def import_prices(conn):
+def import_prices(conn, prices_file, hospital_id):
     columns = ", ".join(PRICE_COLUMNS)
     placeholders = ", ".join(["?"] * len(PRICE_COLUMNS))
 
     sql = f"""
         INSERT INTO hospital_price ({columns})
         VALUES ({placeholders})
+        ON CONFLICT(hospital_id, record_id) DO NOTHING
     """
 
     batch = []
     total = 0
+    initial_changes = conn.total_changes
 
-    with PRICES_FILE.open(newline="", encoding="utf-8-sig") as file:
+    with prices_file.open(newline="", encoding="utf-8-sig") as file:
         reader = csv.DictReader(file)
 
         missing = set(PRICE_COLUMNS) - set(reader.fieldnames or [])
+
         if missing:
-            raise ValueError(f"Missing price CSV columns: {sorted(missing)}")
+            raise ValueError(
+                f"Missing price CSV columns: {sorted(missing)}"
+            )
 
         for row in reader:
+            if clean_value(row["hospital_id"]) != hospital_id:
+                raise ValueError(
+                    f"Unexpected hospital ID: {row['hospital_id']}"
+                )
+
+            if not clean_value(row["record_id"]):
+                raise ValueError("Missing record ID")
+
             values = []
 
             for column in PRICE_COLUMNS:
@@ -100,10 +112,14 @@ def import_prices(conn):
             conn.executemany(sql, batch)
             total += len(batch)
 
-    print(f"Imported {total:,} UNC price records")
+    inserted = conn.total_changes - initial_changes
+
+    print(f"{hospital_id} price records processed: {total:,}")
+    print(f"New price records inserted: {inserted:,}")
+    print(f"Existing price records skipped: {total - inserted:,}")
 
 
-def import_codes(conn):
+def import_codes(conn, codes_file, hospital_id):
     conn.execute("""
         CREATE TEMP TABLE staging_price_codes (
             record_id TEXT NOT NULL,
@@ -122,13 +138,22 @@ def import_codes(conn):
     batch = []
     total = 0
 
-    with CODES_FILE.open(newline="", encoding="utf-8-sig") as file:
+    with codes_file.open(newline="", encoding="utf-8-sig") as file:
         reader = csv.DictReader(file)
 
-        required = {"record_id", "code", "code_type", "code_position"}
+        required = {
+            "record_id",
+            "code",
+            "code_type",
+            "code_position"
+        }
+
         missing = required - set(reader.fieldnames or [])
+
         if missing:
-            raise ValueError(f"Missing code CSV columns: {sorted(missing)}")
+            raise ValueError(
+                f"Missing code CSV columns: {sorted(missing)}"
+            )
 
         for row in reader:
             record_id = clean_value(row["record_id"])
@@ -137,9 +162,13 @@ def import_codes(conn):
             position = clean_value(row["code_position"])
 
             if not record_id or not code or not code_type or not position:
-                raise ValueError(f"Incomplete billing code row: {row}")
+                raise ValueError(
+                    f"Incomplete billing code row: {row}"
+                )
 
-            batch.append((record_id, code, code_type, int(position)))
+            batch.append(
+                (record_id, code, code_type, int(position))
+            )
 
             if len(batch) >= BATCH_SIZE:
                 conn.executemany(sql, batch)
@@ -160,12 +189,16 @@ def import_codes(conn):
         FROM staging_price_codes s
         LEFT JOIN hospital_price p
             ON s.record_id = p.record_id
-            AND p.hospital_id = 'UNC'
+            AND p.hospital_id = ?
         WHERE p.price_id IS NULL
-    """).fetchone()[0]
+    """, (hospital_id,)).fetchone()[0]
 
     if unmatched:
-        raise ValueError(f"{unmatched:,} billing codes have no matching price")
+        raise ValueError(
+            f"{unmatched:,} billing codes have no matching price"
+        )
+
+    initial_changes = conn.total_changes
 
     conn.execute("""
         INSERT INTO hospital_price_code
@@ -174,31 +207,63 @@ def import_codes(conn):
         FROM staging_price_codes s
         JOIN hospital_price p
             ON s.record_id = p.record_id
-            AND p.hospital_id = 'UNC'
-    """)
+            AND p.hospital_id = ?
+        ON CONFLICT(price_id, code, code_type, code_position)
+        DO NOTHING
+    """, (hospital_id,))
+
+    inserted = conn.total_changes - initial_changes
 
     conn.execute("DROP TABLE staging_price_codes")
 
-    print(f"Imported {total:,} UNC billing code associations")
+    print(f"{hospital_id} billing codes processed: {total:,}")
+    print(f"New billing code associations inserted: {inserted:,}")
+    print(f"Existing billing code associations skipped: {total - inserted:,}")
 
 
 def main():
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument("--hospital", required=True)
+
+    parser.add_argument(
+        "--input-dir",
+        type=Path,
+        default=ROOT / "data" / "processed"
+    )
+
+    args = parser.parse_args()
+
+    hospital_id = args.hospital.upper()
+    prefix = hospital_id.lower()
+
+    prices_file = args.input_dir / f"{prefix}_prices.csv"
+    codes_file = args.input_dir / f"{prefix}_price_codes.csv"
+
     if not DB.is_file():
         raise FileNotFoundError(f"Database not found: {DB}")
 
-    if not PRICES_FILE.is_file():
-        raise FileNotFoundError(f"Prices file not found: {PRICES_FILE}")
+    if not prices_file.is_file():
+        raise FileNotFoundError(
+            f"Prices file not found: {prices_file}"
+        )
 
-    if not CODES_FILE.is_file():
-        raise FileNotFoundError(f"Codes file not found: {CODES_FILE}")
+    if not codes_file.is_file():
+        raise FileNotFoundError(
+            f"Codes file not found: {codes_file}"
+        )
 
     conn = sqlite3.connect(DB)
     conn.execute("PRAGMA foreign_keys = ON")
 
     try:
+        conn.execute("BEGIN")
+
         existing_columns = {
             row[1]
-            for row in conn.execute("PRAGMA table_info(hospital_price)")
+            for row in conn.execute(
+                "PRAGMA table_info(hospital_price)"
+            )
         }
 
         missing = set(PRICE_COLUMNS) - existing_columns
@@ -208,29 +273,30 @@ def main():
                 f"Missing hospital_price columns: {sorted(missing)}"
             )
 
-        existing = conn.execute("""
-            SELECT COUNT(*)
-            FROM hospital_price
-            WHERE hospital_id = 'UNC'
-        """).fetchone()[0]
-
-        if existing:
-            raise ValueError(
-                f"UNC already has {existing:,} pricing records. "
-                "Import cancelled to avoid duplicates."
-            )
-
         hospital = conn.execute("""
             SELECT hospital_id
             FROM hospital
-            WHERE hospital_id = 'UNC'
-        """).fetchone()
+            WHERE hospital_id = ?
+        """, (hospital_id,)).fetchone()
 
         if hospital is None:
-            raise ValueError("UNC is missing from the hospital table")
+            raise ValueError(
+                f"{hospital_id} is missing from the hospital table"
+            )
 
-        import_prices(conn)
-        import_codes(conn)
+        existing = conn.execute("""
+            SELECT COUNT(*)
+            FROM hospital_price
+            WHERE hospital_id = ?
+        """, (hospital_id,)).fetchone()[0]
+
+        print(f"Hospital: {hospital_id}")
+        print(f"Existing pricing records: {existing:,}")
+        print(f"Prices file: {prices_file}")
+        print(f"Codes file: {codes_file}")
+
+        import_prices(conn, prices_file, hospital_id)
+        import_codes(conn, codes_file, hospital_id)
 
         conn.commit()
 

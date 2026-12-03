@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS treatment_billing_code (
     code_type VARCHAR(32) NOT NULL,
     component_name TEXT,
     units_per_cycle REAL,
+    billing_frequency TEXT,
     PRIMARY KEY (treatment_id, code, code_type),
     FOREIGN KEY (treatment_id) REFERENCES treatment(treatment_id)
 );
@@ -32,7 +33,7 @@ CREATE TABLE IF NOT EXISTS hospital_price (
     count_raw TEXT,
     median_amount REAL,
     percentile_10 REAL,
-    percentile_90 REAL
+    percentile_90 REAL,
     minimum_charge REAL,
     maximum_charge REAL,
     UNIQUE (hospital_id, record_id),

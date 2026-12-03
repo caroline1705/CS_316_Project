@@ -4,7 +4,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DB = HERE.parent / "household" / "curebase.db"
 
-codes = ["J9000", "J9070", "J9355"]
+codes = ["77263", "77300", "77301", "77336", "77412", "77427"]
 
 conn = sqlite3.connect(DB)
 conn.row_factory = sqlite3.Row
