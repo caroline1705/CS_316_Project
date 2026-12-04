@@ -48,7 +48,14 @@ ul { padding-left: 20px; }
 .aid { border-left: 3px solid #8eaeb8; padding: 8px 12px; margin: 10px 0; }
 .right { text-align: right; }
 #stale { background: #fff0cd; padding: 10px; margin-bottom: 12px; }
-.prototype-note, .notice, .debug { font-style: italic; }
+.prototype-note, .notice { font-style: italic; }
+.hide-ui { display: none; }
+.compare tr { cursor: pointer; }
+.compare tr:hover td { background: #f3f8f9; }
+.compare tr.current td { background: #e3f0ec; font-weight: 650; }
+.compare tr.best td:first-child::after { content: " ★ lowest"; color: #126579; font-size: 11px; }
+.real-pricing-section { border: 1px solid #d5dfe3; border-radius: 6px; padding: 0 14px; margin: 14px 0; }
+.real-pricing-section > summary { font-size: 15px; }
 .debug input, .debug select { font-style: inherit; }
 .required-label::after { content: " *"; color: #bd1717; font-style: normal; }
 .pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
@@ -70,7 +77,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px soli
 <header>
 <h1>CureBase</h1>
 <p>Treatment cost comparison & financial assistance matcher</p>
-<small>NC prototype · five diagnoses · five hospitals · debug view</small>
+<small>North Carolina · 5 cancers · 5 cancer centers</small>
 </header>
 <main>
 
@@ -82,8 +89,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px soli
 <div class="layout">
 <aside>
 <section class="debug">
-<h2>Load a test household</h2>
-<label for="scenario">Four sample cases</label>
+<h2>Try a sample household</h2>
+<label for="scenario">Sample cases</label>
 <select id="scenario">
 <option value="">Please Select</option>
 <option value="0">Breast · Durham · family with childcare</option>
@@ -107,7 +114,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px soli
 <select id="subtype">
 <option value="">Please Select</option>
 </select>
-<p class="small prototype-note">Subtype is used for assistance matching only. Sample regimens do not establish clinical eligibility.</p>
+<p class="small prototype-note">Subtype is only used to match assistance programs.</p>
 <div id="regimenInfo">
 </div>
 </fieldset>
@@ -125,11 +132,11 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px soli
 <input id="size" type="number" min="1" max="20" step="1" required>
 </div>
 </div>
-<label for="address" class="debug">Selected test street address</label>
-<input id="address" class="debug" readonly required>
+<label for="address" class="hide-ui">Selected test street address</label>
+<input id="address" class="hide-ui" readonly required>
 <div class="row">
 <div>
-<label for="location" class="debug">Predefined address</label>
+<label for="location">Home address (sample)</label>
 <select id="location" class="debug">
 </select>
 </div>
@@ -146,9 +153,9 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px soli
 <label for="county">Home county (childcare / assistance)</label>
 <select id="county">
 </select>
-<p class="small prototype-note">Choosing a predefined address fills its city, county and predetermined distances. These street addresses and miles are fictional. Distance overrides below are for debugging.</p>
+<p class="small prototype-note">Sample addresses fill in the county and the distance to each hospital.</p>
 <details class="debug">
-<summary>One-way miles to each hospital (debug overrides)</summary>
+<summary>Adjust distance to each hospital (optional)</summary>
 <div id="distances">
 </div>
 </details>
@@ -194,7 +201,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px soli
 <input id="hourly" type="number" min="0" step="0.01" required>
 </div>
 </div>
-<p class="small prototype-note">Each child is priced by age group. Lost wages are added to cost; gross income remains unchanged to avoid counting the loss twice.</p>
+
 </fieldset>
 </section>
 <section>
@@ -208,13 +215,16 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px soli
 <option>Medicaid</option>
 <option>Uninsured</option>
 </select>
+<details id="planDetails">
+<summary>Plan details (deductible, coinsurance, cap)</summary>
 <label for="deductible">Remaining deductible ($)</label>
 <input id="deductible" type="number" min="0" step="0.01" required>
 <label for="coinsurance">Patient coinsurance (%)</label>
 <input id="coinsurance" type="number" min="0" max="100" step="0.1" required>
 <label for="cap">Remaining medical out-of-pocket maximum ($)</label>
 <input id="cap" type="number" min="0" step="0.01" required>
-<p class="small prototype-note">Editable test assumptions, including for Medicare/Medicaid; these are not actual plan benefits. Ignored for uninsured households.</p>
+<p class="small prototype-note">Sample plan values; ignored for uninsured households.</p>
+</details>
 </fieldset>
 <button id="compareButton" class="primary" type="submit" disabled>Compare treatment programs</button>
 </section>
@@ -232,7 +242,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px soli
 </div>
 </section>
 <section>
-<h2>Filter & sort results</h2>
+<details id="filterBox" style="border:0;margin:0">
+<summary style="font-size:18px">Filter & sort results</summary>
 <div class="filters">
 <div>
 <label for="hospitalFilter">Hospital</label>
@@ -271,20 +282,19 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px soli
 <input id="aidType" placeholder="e.g. transportation">
 </div>
 </div>
-<p class="small prototype-note">Recommendation: pass sample age rules first, then smallest gap between total course cost and disposable income over the course, then total cost, then distance. One hospital is shown per page. Price ranges are imported from separate hospital SQL tables; midpoint estimates determine ranking and cost filters. Potential assistance is displayed separately and never deducted from costs. Assistance text filters assistance lists only.</p>
-<button id="clearFilters" type="button">Clear result filters</button>
+
+<button id="clearFilters" type="button" style="margin-top:12px">Clear result filters</button>
+</details>
 </section>
 <div id="results" aria-live="polite">
 </div>
 <section class="prototype-note">
-<h2>Data & model notes</h2>
+<details style="border:0;margin:0">
+<summary style="font-size:18px;font-style:normal">Data sources & assumptions</summary>
 <p>Demo rate date: November 4, 2026. Results are calculated by the local server from the seeded database. FPL: 2026 team seed. Medical mileage: latest seeded rate on snapshot date. Lodging: FY2027. Childcare: latest seeded DOL study year (2022 dollars, not inflation-adjusted). Treatment course lengths and visits come from the existing SQL query.</p>
 <p>Travel = visits × round-trip miles × medical mileage allowance (a proxy, not fuel receipts). One hotel night plus meals per visit at 100+ one-way miles. Childcare = visits × (each child's weekly county price for their age group) ÷ 5. General living expenses reduce available income; they are not added again to treatment costs. No geocoding, parking, tolls, companion travel, clinical stage verification, insurance network lookup, or benefit-year resets.</p>
 <p>Assistance entries retain source and application links from the repository. Fund availability, free-text requirements, and documentation need manual verification, including entries marked closed in their notes. Unknown subtype remains a potential match. A failed explicit rule is shown under exclusions.</p>
-<details class="debug">
-<summary>Fixture definitions and database counts</summary>
-<pre id="provenance">
-</pre>
+<pre id="provenance" hidden></pre>
 </details>
 </section>
 </div>
