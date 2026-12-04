@@ -95,7 +95,7 @@ def validate(conn, profile):
 def medical(price, profile):
     if profile['insurance'] == 'Uninsured':
         return dict(deductible=0, coinsurance=0, total=price,
-                    assumption='Uninsured: full fictional baseline; no self-pay discount modeled.')
+                    assumption='Uninsured: full published price; no self-pay discount modeled.')
     deductible = min(price, profile['deductible'])
     coinsurance = max(0, price - deductible) * profile['coinsurance'] / 100
     return dict(deductible=deductible, coinsurance=coinsurance,
@@ -154,7 +154,8 @@ def assistance_screening(conn, profile, hospital, fpl):
     return results
 
 
-def compare(conn, profile, prices, address_ids):
+def compare(conn, profile, prices, address_ids, published=None):
+    published = published or {}
     errors = validate(conn, profile)
     if errors:
         return {'errors': errors}
@@ -178,8 +179,14 @@ def compare(conn, profile, prices, address_ids):
     for h in rows(conn, 'SELECT * FROM hospital ORDER BY hospital_id'):
         price = next((r for r in prices if r['hospital_id'] == h['hospital_id']
                       and r['treatment_id'] == p['regimen'] and r['cancer_id'] == p['cancer']), None)
+        real = published.get(h['hospital_id'])
+        if real is not None:
+            # Use the hospital's published price-transparency estimate when available.
+            price = dict(price or {}, hospital_id=h['hospital_id'], treatment_id=p['regimen'],
+                         treatment_type='REGIMEN', standard_charge_min=real['min'],
+                         standard_charge_max=real['max'], source_table=real['source'], published=True)
         if price is None:
-            return {'errors': [f"Missing test price for {h['name']} / {p['regimen']}."]}
+            return {'errors': [f"Missing price for {h['name']} / {p['regimen']}."]}
         distance = p['distances'][HOSPITAL_IDS.index(h['hospital_id'])]
         indirect = indirect_costs(conn, p['regimen'], distance, h['county'],
                                   home_county=p['county'], children_by_age=kids,
@@ -198,8 +205,8 @@ def compare(conn, profile, prices, address_ids):
         course_income, budget = annual * summary['weeks'] / 52, f['available'] * months
         minimum_age = PROFILES[h['hospital_id']]['minAge']
         eligible = p['age'] >= minimum_age
-        reason = (f'Passes fictional age rule ({minimum_age}+); diagnosis offering assumed for demo. Clinical suitability and network status need confirmation.'
-                  if eligible else f'Fails fictional adult program age rule ({minimum_age}+).')
+        reason = (f'Adult program ({minimum_age}+). Please confirm clinical suitability and insurance network with the hospital.'
+                  if eligible else f'Does not meet the adult program age rule ({minimum_age}+).')
         care_year = conn.execute("SELECT MAX(study_year) FROM childcare_price WHERE state='NC' AND provider='CENTER'").fetchone()[0]
         results.append({**h, 'eligible': eligible, 'eligibilityReason': reason,
                         'distance': distance, 'price': price, 'baseline': baseline, 'med': med,

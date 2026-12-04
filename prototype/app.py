@@ -189,11 +189,40 @@ def real_pricing_options():
     return jsonify(options)
 
 
+PRICING_SOURCES = {
+    "UNC": "UNC Hospitals price transparency data",
+    "DUKE": "Duke Hospital price transparency data",
+    "WFB": "North Carolina Baptist Hospital price transparency data",
+    "LEVINE": "Carolinas Medical Center price transparency data",
+    "ECU": "ECU Health Medical Center price transparency data",
+}
+
+
+def published_prices(regimen_id):
+    """Full-course published-price range per hospital for one regimen (empty if unsupported)."""
+    found = {}
+    if regimen_id not in SUPPORTED_REAL_PRICING_REGIMENS:
+        return found
+    for hospital_id, payer_name, plan_name in SELECTED_DRUG_RECORDS:
+        try:
+            r = calculate_preliminary_regimen_cost(regimen_id=regimen_id, hospital_id=hospital_id,
+                                                   payer_name=payer_name, plan_name=plan_name)
+        except Exception:
+            continue
+        low = r.get('supplemented_combined_minimum', r.get('combined_minimum'))
+        high = r.get('supplemented_combined_maximum', r.get('combined_maximum'))
+        if low is not None and high is not None:
+            found[hospital_id] = {'min': low, 'max': high,
+                                  'source': PRICING_SOURCES.get(hospital_id, hospital_id) + f' ({payer_name} reference plan)'}
+    return found
+
+
 @app.post('/api/compare')
 def comparison():
     profile = request.get_json()
+    published = published_prices((profile or {}).get('regimen'))
     with connect() as conn:
-        result = compare(conn, profile, prices(conn), {r['address_id'] for r in load_addresses(HOSPITAL_IDS)})
+        result = compare(conn, profile, prices(conn), {r['address_id'] for r in load_addresses(HOSPITAL_IDS)}, published)
     return jsonify(result), 400 if result['errors'] else 200
 
 
