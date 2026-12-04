@@ -210,7 +210,7 @@ realPricingErrorsByHospital = pricingErrors;
  finally {setBusy(false);}
 }
 function aidCard(a){return `<div class="aid">
-<strong>${esc(a.program_name)}</strong> <span class="badge warn">${esc(a.status)}</span>
+<strong>${esc(a.program_name)}</strong>
 <p>${esc(a.organization)} · ${esc(a.assistance_type)}<br>
 <strong>Recorded benefit:</strong> ${esc(a.assistance_amount||'Not specified')}</p>
 <p class="small">Income limit: ${a.income_limit_fpl==null?'not recorded':a.income_limit_fpl+'% FPL'} · age: ${a.min_age??'no min'}–${a.max_age??'no max'} · insurance: ${esc(a.accepted_insurance.join(', ')||'no restriction recorded')}</p>${a.reasons.length?'<p class="error">'+esc(a.reasons.join('; '))+'</p>':''}<p>${link(a.application_url,'Application / program page')} · ${link(a.source_url,'Source')}</p>
@@ -236,7 +236,7 @@ function render(){
  const shown=rows.slice((page-1)*PAGE_SIZE,page*PAGE_SIZE).map(x=>x.hospital_id);
  const compareTable=rows.length?`<section><h2>Compare all ${rows.length} hospitals</h2><p class="small">Click a hospital to see its full breakdown.</p><div class="tablewrap"><table class="compare"><thead><tr><th>Hospital</th><th class="right">Miles</th><th class="right">Medical</th><th class="right">Non-medical</th><th class="right">Total course cost</th><th class="right">Gap after income</th></tr></thead><tbody>${rows.map((x,n)=>`<tr data-goto="${Math.floor(n/PAGE_SIZE)+1}" class="${shown.includes(x.hospital_id)?'current':''} ${x.total===best?'best':''}"><td>${esc(x.name)}</td><td class="right">${esc(x.distance)}</td><td class="right">${money(x.costs.medical)}</td><td class="right">${money(x.total-x.costs.medical)}</td><td class="right"><strong>${money(x.total)}</strong></td><td class="right">${money(x.gap)}</td></tr>`).join('')}</tbody></table></div></section>`:'';
  $('results').innerHTML=compareTable+`<h2>Hospital details</h2>${rows.length?'':'<section>No hospital programs meet these filters. Clear filters or revise the profile.</section>'}`+navigation()+rows.slice((page-1)*PAGE_SIZE,page*PAGE_SIZE).map((r,i)=>{
- const aid=r.assistance.filter(a=>!a.reasons.length&&hasAid(a)), excluded=r.assistance.filter(a=>a.reasons.length&&hasAid(a));
+ const aid=r.assistance.filter(a=>!a.reasons.length&&hasAid(a));
  const labels={medical:'Medical out of pocket',travel:'Round-trip transportation',lodging:'Overnight lodging',meals:'Meals during overnight stays',childcare:'Childcare',lostWages:'Lost wages'};
  const regimen=DATA.regimen.find(x=>x.regimen_id===current.profile.regimen);
  const realPricing = realPricingByHospital[r.hospital_id];
@@ -542,8 +542,8 @@ Drug quantities and billing frequencies require additional validation.
 `}
 
 <h3 style="margin-top:18px">${aid.length} potential assistance matches${aidText?' after text filter':''}</h3>
-<p class="small">Matched on diagnosis, age, insurance, income (FPL) and location. Please confirm details with each program.</p>${aid.length?aid.map(aidCard).join(''):'<p>No potential assistance matches for this profile and assistance filter. See exclusions below.</p>'}<details class="debug">
-<summary>${excluded.length} programs not matched (see why)</summary>${excluded.map(aidCard).join('')}</details>
+<p class="small">Matched on diagnosis, age, insurance, income (FPL) and location. Please confirm details with each program.</p>
+${aid.length ? aid.map(aidCard).join('') : '<p>No potential assistance matches for this profile and assistance filter.</p>'}
 </article>`;
  }).join('')+navigation();
  for(const tr of $('results').querySelectorAll('[data-goto]'))tr.addEventListener('click',()=>{page=Number(tr.dataset.goto);render();$('results').querySelector('article')?.scrollIntoView({block:'start',behavior:'smooth'});});
