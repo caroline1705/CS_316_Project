@@ -84,7 +84,7 @@ async function regimenInfo(){
  if(version!==detailVersion||id!==$('regimen').value)return;
  $('regimenInfo').innerHTML=`<p>
 <strong>${detail.total_visits} visits · ${detail.total_weeks} weeks</strong>
-<br>${link(detail.source_url,'Seeded regimen reference')}</p>
+<br>${link(detail.source_url,'Clinical protocol source')}</p>
 <details class="debug">
 <summary>Phases before estimating</summary>${phaseTable(id)}</details>`;
 }
@@ -213,7 +213,7 @@ function aidCard(a){return `<div class="aid">
 <strong>${esc(a.program_name)}</strong> <span class="badge warn">${esc(a.status)}</span>
 <p>${esc(a.organization)} · ${esc(a.assistance_type)}<br>
 <strong>Recorded benefit:</strong> ${esc(a.assistance_amount||'Not specified')}</p>
-<p class="small">Income limit: ${a.income_limit_fpl==null?'not recorded':a.income_limit_fpl+'% FPL'} · age: ${a.min_age??'no min'}–${a.max_age??'no max'} · insurance: ${esc(a.accepted_insurance.join(', ')||'no restriction recorded')}</p>${a.reasons.length?'<p class="error">'+esc(a.reasons.join('; '))+'</p>':''}<p>${link(a.application_url,'Application / program page')} · ${link(a.source_url,'Seeded source')}</p>
+<p class="small">Income limit: ${a.income_limit_fpl==null?'not recorded':a.income_limit_fpl+'% FPL'} · age: ${a.min_age??'no min'}–${a.max_age??'no max'} · insurance: ${esc(a.accepted_insurance.join(', ')||'no restriction recorded')}</p>${a.reasons.length?'<p class="error">'+esc(a.reasons.join('; '))+'</p>':''}<p>${link(a.application_url,'Application / program page')} · ${link(a.source_url,'Source')}</p>
 <details class="debug">
 <summary>All requirements</summary>${a.review.map(r=>`<p>${esc(r)}</p>`).join('')}
 </details>
@@ -250,7 +250,7 @@ function render(){
  );
  return `<article>
 <span class="badge">Rank #${current.results.indexOf(r)+1} of ${current.results.length}</span>
-<span class="badge ${r.eligible?'':'warn'}">${esc(r.eligible?'Passes sample rules':'Does not pass sample rules')}</span>
+<span class="badge ${r.eligible?'':'warn'}">${esc(r.eligible?'Eligible':'Not eligible')}</span>
 <h2>${esc(r.name)}</h2>
 <p>${esc(r.city)}, NC · ${esc(r.county)} County · ${esc(r.distance)} miles one way</p>
 <p>
@@ -290,13 +290,13 @@ function render(){
 <p>Course gross income: ${esc(money(r.courseIncome))} · Available course income: ${esc(money(r.budget))} · Average monthly burden: ${esc(money(r.monthly))}.</p>
 <details class="debug">
 <summary>How this estimate is calculated (formulas, rates & phases)</summary>
-<p>Fictional full-course baseline: <strong>${esc(money(r.baseline))}</strong>, the midpoint of ${esc(money(r.price.standard_charge_min))}–${esc(money(r.price.standard_charge_max))}. Source table: ${esc(r.price.source_table)}; package ID: ${esc(r.price.treatment_id)}; type: ${esc(r.price.treatment_type)}. All amounts are USD per full course.</p>
+<p>${r.price.published?'Published':'Test'} full-course price: <strong>${esc(money(r.baseline))}</strong>, the midpoint of ${esc(money(r.price.standard_charge_min))}–${esc(money(r.price.standard_charge_max))}. Source: ${esc(r.price.source_table)}. All amounts are USD per full course, before insurance.</p>
 <p>${esc(r.med.assumption)} Deductible component: ${esc(money(r.med.deductible))}; coinsurance before cap: ${esc(money(r.med.coinsurance))}. Insured estimate = min(remaining cap, deductible + remaining baseline × coinsurance).</p>
 <p>Travel: ${r.summary.visits} × 2 × ${esc(r.distance)} × ${r.mileage.cents_per_mile}¢. Overnight stays: ${esc(r.nights)}; nightly lodging ${money(r.lodging.lodging)} + meals ${money(r.lodging.meals)} (${r.lodging.county==='STANDARD'?'state fallback':'county rate'}). Childcare (${esc(r.care.county)}, ${r.care.study_year}${r.care.county==='STANDARD'?', median fallback':''}): ${r.care.by_age.length?r.care.by_age.map(c=>`${esc(AGE_LABELS[c.age_group])} × ${c.children}: ${money(c.weekly_price)} weekly / 5 × ${r.summary.visits} = ${money(c.cost)}`).join('; '):'none'}.</p>
 <p>Lost wages: ${r.summary.visits} × ${esc(current.profile.missedHours)} hours × ${esc(money(current.profile.hourly))}. Income period: ${r.summary.weeks}/52 of annual income; monthly expenses use the same period.</p>${phaseTable(current.profile.regimen)}</details>
 ${supportsRealPricing ? `
 <details class="real-pricing-section">
-<summary>Published hospital prices${realPricing&&realPricing.combined_minimum!=null?': '+money(realPricing.combined_minimum)+' (reference plan, before insurance)':''}</summary>
+<summary>Published hospital prices${realPricing&&realPricing.combined_minimum!=null?': '+money(realPricing.supplemented_combined_minimum??realPricing.combined_minimum)+' before insurance (details)':''}</summary>
 
 ${realPricing ? `
 <p>
