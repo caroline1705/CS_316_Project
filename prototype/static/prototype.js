@@ -215,7 +215,7 @@ function aidCard(a){return `<div class="aid">
 <strong>Recorded benefit:</strong> ${esc(a.assistance_amount||'Not specified')}</p>
 <p class="small">Income limit: ${a.income_limit_fpl==null?'not recorded':a.income_limit_fpl+'% FPL'} · age: ${a.min_age??'no min'}–${a.max_age??'no max'} · insurance: ${esc(a.accepted_insurance.join(', ')||'no restriction recorded')}</p>${a.reasons.length?'<p class="error">'+esc(a.reasons.join('; '))+'</p>':''}<p>${link(a.application_url,'Application / program page')} · ${link(a.source_url,'Seeded source')}</p>
 <details class="debug">
-<summary>All requirements, geography & source record</summary>${a.review.map(r=>`<p>${esc(r)}</p>`).join('')}<pre>${esc(JSON.stringify(a,null,2))}</pre>
+<summary>All requirements</summary>${a.review.map(r=>`<p>${esc(r)}</p>`).join('')}
 </details>
 </div>`;}
 function render(){
@@ -232,7 +232,10 @@ function render(){
 <button type="button" data-page="${page+1}" ${page===pages?'disabled':''}>Next</button>
 <button type="button" data-page="${pages}" ${page===pages?'disabled':''}>Last</button>
 </nav>`;
- $('results').innerHTML=`<h2>${rows.length} of ${current.results.length} hospital programs</h2>${rows.length?'':'<section>No hospital programs meet these filters. Clear filters or revise the profile.</section>'}`+navigation()+rows.slice((page-1)*PAGE_SIZE,page*PAGE_SIZE).map((r,i)=>{
+ const best=Math.min(...rows.map(x=>x.total));
+ const shown=rows.slice((page-1)*PAGE_SIZE,page*PAGE_SIZE).map(x=>x.hospital_id);
+ const compareTable=rows.length?`<section><h2>Compare all ${rows.length} hospitals</h2><p class="small">Click a hospital to see its full breakdown.</p><div class="tablewrap"><table class="compare"><thead><tr><th>Hospital</th><th class="right">Miles</th><th class="right">Medical</th><th class="right">Non-medical</th><th class="right">Total course cost</th><th class="right">Gap after income</th></tr></thead><tbody>${rows.map((x,n)=>`<tr data-goto="${Math.floor(n/PAGE_SIZE)+1}" class="${shown.includes(x.hospital_id)?'current':''} ${x.total===best?'best':''}"><td>${esc(x.name)}</td><td class="right">${esc(x.distance)}</td><td class="right">${money(x.costs.medical)}</td><td class="right">${money(x.total-x.costs.medical)}</td><td class="right"><strong>${money(x.total)}</strong></td><td class="right">${money(x.gap)}</td></tr>`).join('')}</tbody></table></div></section>`:'';
+ $('results').innerHTML=compareTable+`<h2>Hospital details</h2>${rows.length?'':'<section>No hospital programs meet these filters. Clear filters or revise the profile.</section>'}`+navigation()+rows.slice((page-1)*PAGE_SIZE,page*PAGE_SIZE).map((r,i)=>{
  const aid=r.assistance.filter(a=>!a.reasons.length&&hasAid(a)), excluded=r.assistance.filter(a=>a.reasons.length&&hasAid(a));
  const labels={medical:'Medical out of pocket',travel:'Round-trip transportation',lodging:'Overnight lodging',meals:'Meals during overnight stays',childcare:'Childcare',lostWages:'Lost wages'};
  const regimen=DATA.regimen.find(x=>x.regimen_id===current.profile.regimen);
@@ -246,19 +249,54 @@ function render(){
          option.regimen_id === current.profile.regimen
  );
  return `<article>
-<span class="badge">Display #${(page-1)*PAGE_SIZE+i+1} · simulated financial rank #${current.results.indexOf(r)+1}</span>
+<span class="badge">Rank #${current.results.indexOf(r)+1} of ${current.results.length}</span>
 <span class="badge ${r.eligible?'':'warn'}">${esc(r.eligible?'Passes sample rules':'Does not pass sample rules')}</span>
 <h2>${esc(r.name)}</h2>
-<p>${esc(r.city)}, NC · ${esc(r.county)} County · ${esc(r.distance)} sample one-way miles</p>
+<p>${esc(r.city)}, NC · ${esc(r.county)} County · ${esc(r.distance)} miles one way</p>
 <p>
 <strong>${esc(regimen.name)}</strong>
 <br>${r.summary.visits} visits over ${r.summary.weeks} weeks (~${r.months.toFixed(1)} months). <span class="prototype-note">${esc(r.eligibilityReason)}</span>
 </p>
+
+<div class="metrics">
+<div class="metric">Total course burden<strong>${esc(money(r.total))}</strong>
+<small>Course range: ${esc(money(r.totalMin))}–${esc(money(r.totalMax))}</small>
+</div>
+<div class="metric">Gap after available income<strong>${esc(money(r.gap))}</strong>
+</div>
+<div class="metric">Cost / course gross income<strong>${esc(r.burden===null?'N/A':r.burden.toFixed(1)+'%')}</strong>
+</div>
+</div>
+<div class="tablewrap">
+<table>
+<thead>
+<tr>
+<th>Course cost item</th>
+<th class="right">Estimate</th>
+</tr>
+</thead>
+<tbody>${Object.entries(r.costs).map(([k,v])=>`<tr>
+<td>${labels[k]}</td>
+<td class="right">${money(v)}</td>
+</tr>`).join('')}<tr>
+<th>Total (before assistance)</th>
+<th class="right">${esc(money(r.total))}</th>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Medical OOP range: ${esc(money(r.medicalMin))}–${esc(money(r.medicalMax))}. <span class="prototype-note">Ranking and filters use midpoint estimates.</span>
+</p>
+<p>Course gross income: ${esc(money(r.courseIncome))} · Available course income: ${esc(money(r.budget))} · Average monthly burden: ${esc(money(r.monthly))}.</p>
+<details class="debug">
+<summary>How this estimate is calculated (formulas, rates & phases)</summary>
+<p>Fictional full-course baseline: <strong>${esc(money(r.baseline))}</strong>, the midpoint of ${esc(money(r.price.standard_charge_min))}–${esc(money(r.price.standard_charge_max))}. Source table: ${esc(r.price.source_table)}; package ID: ${esc(r.price.treatment_id)}; type: ${esc(r.price.treatment_type)}. All amounts are USD per full course.</p>
+<p>${esc(r.med.assumption)} Deductible component: ${esc(money(r.med.deductible))}; coinsurance before cap: ${esc(money(r.med.coinsurance))}. Insured estimate = min(remaining cap, deductible + remaining baseline × coinsurance).</p>
+<p>Travel: ${r.summary.visits} × 2 × ${esc(r.distance)} × ${r.mileage.cents_per_mile}¢. Overnight stays: ${esc(r.nights)}; nightly lodging ${money(r.lodging.lodging)} + meals ${money(r.lodging.meals)} (${r.lodging.county==='STANDARD'?'state fallback':'county rate'}). Childcare (${esc(r.care.county)}, ${r.care.study_year}${r.care.county==='STANDARD'?', median fallback':''}): ${r.care.by_age.length?r.care.by_age.map(c=>`${esc(AGE_LABELS[c.age_group])} × ${c.children}: ${money(c.weekly_price)} weekly / 5 × ${r.summary.visits} = ${money(c.cost)}`).join('; '):'none'}.</p>
+<p>Lost wages: ${r.summary.visits} × ${esc(current.profile.missedHours)} hours × ${esc(money(current.profile.hourly))}. Income period: ${r.summary.weeks}/52 of annual income; monthly expenses use the same period.</p>${phaseTable(current.profile.regimen)}</details>
 ${supportsRealPricing ? `
-<div class="real-pricing-section">
-<h3 style="font-size: 1.4rem; font-weight: 700; margin: 18px 0 12px;">
-    Hospital Treatment Pricing Estimates
-</h3>
+<details class="real-pricing-section">
+<summary>Published hospital prices${realPricing&&realPricing.combined_minimum!=null?': '+money(realPricing.combined_minimum)+' (reference plan, before insurance)':''}</summary>
 
 ${realPricing ? `
 <p>
@@ -495,7 +533,7 @@ Drug quantities and billing frequencies require additional validation.
 <p>${esc(realPricingError || 'Published hospital pricing data is unavailable.')}</p>
 `}
 
-</div>
+</details>
 ` : `
 <p class="small">
     Published treatment pricing estimates are not yet available
@@ -503,51 +541,12 @@ Drug quantities and billing frequencies require additional validation.
 </p>
 `}
 
-<div class="metrics">
-<div class="metric">Total course burden<strong>${esc(money(r.total))}</strong>
-<small>Course range: ${esc(money(r.totalMin))}–${esc(money(r.totalMax))}</small>
-</div>
-<div class="metric">Gap after available income<strong>${esc(money(r.gap))}</strong>
-</div>
-<div class="metric">Cost / course gross income<strong>${esc(r.burden===null?'N/A':r.burden.toFixed(1)+'%')}</strong>
-</div>
-</div>
-<div class="tablewrap">
-<table>
-<thead>
-<tr>
-<th>Course cost item</th>
-<th class="right">Estimate</th>
-</tr>
-</thead>
-<tbody>${Object.entries(r.costs).map(([k,v])=>`<tr>
-<td>${labels[k]}</td>
-<td class="right">${money(v)}</td>
-</tr>`).join('')}<tr>
-<th>Total (before assistance)</th>
-<th class="right">${esc(money(r.total))}</th>
-</tr>
-</tbody>
-</table>
-</div>
-<p>Medical OOP range: ${esc(money(r.medicalMin))}–${esc(money(r.medicalMax))}. <span class="prototype-note">Ranking and filters use midpoint estimates.</span>
-</p>
-<p>Course gross income: ${esc(money(r.courseIncome))} · Available course income: ${esc(money(r.budget))} · Average monthly burden: ${esc(money(r.monthly))}.</p>
-<details class="debug">
-<summary>Medical baseline, formulas, rates & treatment phases</summary>
-<p>Fictional full-course baseline: <strong>${esc(money(r.baseline))}</strong>, the midpoint of ${esc(money(r.price.standard_charge_min))}–${esc(money(r.price.standard_charge_max))}. Source table: ${esc(r.price.source_table)}; package ID: ${esc(r.price.treatment_id)}; type: ${esc(r.price.treatment_type)}. All amounts are USD per full course.</p>
-<p>${esc(r.med.assumption)} Deductible component: ${esc(money(r.med.deductible))}; coinsurance before cap: ${esc(money(r.med.coinsurance))}. Insured estimate = min(remaining cap, deductible + remaining baseline × coinsurance).</p>
-<p>Travel: ${r.summary.visits} × 2 × ${esc(r.distance)} × ${r.mileage.cents_per_mile}¢. Overnight stays: ${esc(r.nights)}; nightly lodging ${money(r.lodging.lodging)} + meals ${money(r.lodging.meals)} (${r.lodging.county==='STANDARD'?'state fallback':'county rate'}). Childcare (${esc(r.care.county)}, ${r.care.study_year}${r.care.county==='STANDARD'?', median fallback':''}): ${r.care.by_age.length?r.care.by_age.map(c=>`${esc(AGE_LABELS[c.age_group])} × ${c.children}: ${money(c.weekly_price)} weekly / 5 × ${r.summary.visits} = ${money(c.cost)}`).join('; '):'none'}.</p>
-<p>Lost wages: ${r.summary.visits} × ${esc(current.profile.missedHours)} hours × ${esc(money(current.profile.hourly))}. Income period: ${r.summary.weeks}/52 of annual income; monthly expenses use the same period.</p>${phaseTable(current.profile.regimen)}</details>
 <h3 style="margin-top:18px">${aid.length} potential assistance matches${aidText?' after text filter':''}</h3>
-<p class="small">Screened against diagnosis, known subtype, age, insurance, FPL and grouped residence/treatment geography. Additional requirements and funding availability need review. Awards are not subtracted from cost.</p>${aid.length?aid.map(aidCard).join(''):'<p>No potential assistance matches for this profile and assistance filter. See exclusions below.</p>'}<details class="debug">
-<summary>${excluded.length} excluded assistance programs — reasons</summary>${excluded.map(aidCard).join('')}</details>
-<details class="debug">
-<summary>Full calculation record (debug)</summary>
-<pre>${esc(JSON.stringify(r,null,2))}</pre>
-</details>
+<p class="small">Matched on diagnosis, age, insurance, income (FPL) and location. Please confirm details with each program.</p>${aid.length?aid.map(aidCard).join(''):'<p>No potential assistance matches for this profile and assistance filter. See exclusions below.</p>'}<details class="debug">
+<summary>${excluded.length} programs not matched (see why)</summary>${excluded.map(aidCard).join('')}</details>
 </article>`;
  }).join('')+navigation();
+ for(const tr of $('results').querySelectorAll('[data-goto]'))tr.addEventListener('click',()=>{page=Number(tr.dataset.goto);render();$('results').querySelector('article')?.scrollIntoView({block:'start',behavior:'smooth'});});
  for(const button of $('results').querySelectorAll('[data-page]'))button.addEventListener('click',()=>{page=Number(button.dataset.page);render();$('results').scrollIntoView({block:'start'});});
 }
 function clearFilters(){for(const id of ['hospitalFilter','maxDistance','maxCost','aidType'])$(id).value='';$('eligibility').value='';$('sort').value='';page=1;render();}
