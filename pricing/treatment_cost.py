@@ -6,6 +6,7 @@ from pricing.drug_cost import (
     calculate_drug_pricing_fallback,
     SELECTED_DRUG_RECORDS
 )
+from pricing.sql_loader import load_queries
 
 REPRESENTATIVE_WEIGHT_KG = 70
 REPRESENTATIVE_HEIGHT_CM = 170
@@ -16,6 +17,21 @@ REPRESENTATIVE_BSA = math.sqrt(
 
 HERE = Path(__file__).resolve().parent
 DB = HERE.parent / "household" / "curebase.db"
+
+
+QUERY_DIR = HERE / "treatment_cost_queries"
+
+OVERRIDE_QUERIES = load_queries(
+    QUERY_DIR / "billing_code_overrides.sql"
+)
+
+TREATMENT_QUERIES = load_queries(
+    QUERY_DIR / "treatment_queries.sql"
+)
+
+REGIMEN_QUERIES = load_queries(
+    QUERY_DIR / "regimen_queries.sql"
+)
 
 
 EXCLUDED_PROCEDURE_RECORDS = {
@@ -112,15 +128,9 @@ def get_treatment_cost_components(
     conn.row_factory = sqlite3.Row
 
     try:
-        conn.execute("""
-            CREATE TEMP TABLE billing_code_overrides (
-                internal_code TEXT NOT NULL,
-                code_type TEXT NOT NULL,
-                billing_code TEXT NOT NULL,
-                record_id TEXT,
-                PRIMARY KEY (internal_code, code_type)
-            )
-        """)
+        conn.execute(
+            OVERRIDE_QUERIES["create_overrides_table"]
+        )
 
         overrides = []
 
@@ -148,73 +158,12 @@ def get_treatment_cost_components(
                 selected["record_id"]
             ))
 
-        conn.executemany("""
-            INSERT INTO billing_code_overrides (
-                internal_code,
-                code_type,
-                billing_code,
-                record_id
-            )
-            VALUES (?, ?, ?, ?)
-        """, overrides)
+        conn.executemany(
+            OVERRIDE_QUERIES["insert_overrides"],
+            overrides
+        )
 
-        query = """
-            SELECT DISTINCT
-                bc.treatment_id,
-                bc.component_name,
-                bc.code,
-                pc.code AS billing_code,
-                bc.code_type,
-                bc.units_per_cycle,
-                bc.billing_frequency,
-                p.record_id,
-                p.description,
-                p.setting,
-                p.gross_charge,
-                p.discounted_cash,
-                p.negotiated_dollar,
-                p.negotiated_percentage,
-                p.pricing_methodology,
-                p.drug_unit_of_measurement,
-                p.drug_type_of_measurement,
-                p.count_raw
-            FROM treatment_billing_code bc
-            LEFT JOIN billing_code_overrides o
-                ON bc.code = o.internal_code
-                AND bc.code_type = o.code_type
-                AND (
-                    (
-                        bc.code_type = 'HCPCS'
-                        AND bc.billing_frequency = 'dose_dependent'
-                    )
-                    OR bc.code_type = 'CPT'
-                )
-            JOIN hospital_price_code pc
-                ON pc.code = COALESCE(o.billing_code, bc.code)
-                AND bc.code_type = pc.code_type
-            JOIN hospital_price p
-                ON pc.price_id = p.price_id
-                AND (
-                    o.record_id IS NULL
-                    OR p.record_id = o.record_id
-                )
-            WHERE bc.treatment_id = ?
-                AND p.hospital_id = ?
-                AND p.payer_name = ?
-                AND p.plan_name = ?
-                AND LOWER(TRIM(p.setting)) IN ('outpatient', 'both')
-                AND LOWER(TRIM(COALESCE(p.billing_class, '')))
-                    IN ('facility', '')
-                AND UPPER(COALESCE(p.description, '')) NOT LIKE '%STUDY%'
-                AND (
-                    o.record_id IS NULL
-                    OR (
-                        TRIM(COALESCE(p.modifiers, '')) = ''
-                        AND p.negotiated_dollar > 0
-                    )
-                )
-            ORDER BY bc.code, p.record_id
-        """
+        query = TREATMENT_QUERIES["get_treatment_cost_components"]
 
         rows = conn.execute(
             query,
@@ -304,38 +253,23 @@ def get_regimen_treatments(regimen_id):
     conn = sqlite3.connect(DB)
     conn.row_factory = sqlite3.Row
 
-    query = """
-        SELECT
-            r.regimen_id,
-            r.name AS regimen_name,
-            rp.phase_no,
-            rp.treatment_id,
-            t.name AS treatment_name,
-            t.modality,
-            rp.start_week,
-            rp.cycle_length_days,
-            rp.num_cycles,
-            rp.visits_per_cycle
-        FROM regimen r
-        JOIN regimen_phase rp
-            ON r.regimen_id = rp.regimen_id
-        JOIN treatment t
-            ON rp.treatment_id = t.treatment_id
-        WHERE r.regimen_id = ?
-        ORDER BY rp.phase_no
-    """
+    query = REGIMEN_QUERIES["get_regimen_treatments"]
 
-    rows = conn.execute(query, (regimen_id,)).fetchall()
-    results = [dict(row) for row in rows]
-
-    conn.close()
+    try:
+        rows = conn.execute(query, (regimen_id,)).fetchall()
+        results = [dict(row) for row in rows]
+    finally:
+        conn.close()
 
     return results
 
 
-
-
-def get_regimen_cost_components(regimen_id, hospital_id, payer_name, plan_name):
+def get_regimen_cost_components(
+    regimen_id,
+    hospital_id,
+    payer_name,
+    plan_name
+):
     treatments = get_regimen_treatments(regimen_id)
 
     results = []
@@ -354,14 +288,13 @@ def get_regimen_cost_components(regimen_id, hospital_id, payer_name, plan_name):
 
         conn = sqlite3.connect(DB)
 
-        mapping_count = conn.execute("""
-            SELECT COUNT(*)
-            FROM treatment_billing_code
-            WHERE treatment_id = ?
-        """, (treatment_id,)).fetchone()[0]
-
-        conn.close()
-
+        try:
+            mapping_count = conn.execute(
+                TREATMENT_QUERIES["count_treatment_mappings"],
+                (treatment_id,)
+            ).fetchone()[0]
+        finally:
+            conn.close()
 
         priced_codes = set()
 
@@ -384,7 +317,6 @@ def get_regimen_cost_components(regimen_id, hospital_id, payer_name, plan_name):
         else:
             status = "mapped_prices_available"
 
-
         results.append({
             "mapped_codes": mapping_count,
             "priced_codes": priced_count,
@@ -399,7 +331,6 @@ def get_regimen_cost_components(regimen_id, hospital_id, payer_name, plan_name):
         })
 
     return results
-
 
 
 def get_component_requirements(regimen_id, hospital_id, payer_name, plan_name):
@@ -600,24 +531,16 @@ def get_treatment_billing_mappings(treatment_id):
     conn.row_factory = sqlite3.Row
 
     try:
-        rows = conn.execute("""
-            SELECT
-                treatment_id,
-                code,
-                code_type,
-                component_name,
-                units_per_cycle,
-                billing_frequency
-            FROM treatment_billing_code
-            WHERE treatment_id = ?
-            ORDER BY code, code_type
-        """, (treatment_id,)).fetchall()
+        rows = conn.execute(
+            TREATMENT_QUERIES["get_treatment_billing_mappings"],
+            (treatment_id,)
+        ).fetchall()
 
         return [dict(row) for row in rows]
 
     finally:
         conn.close()
-
+        
 
 def get_preliminary_regimen_estimate(regimen_id, hospital_id, payer_name, plan_name):
     treatments = get_regimen_treatments(regimen_id)

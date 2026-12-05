@@ -7,6 +7,11 @@ from decimal import Decimal, ROUND_HALF_UP
 HERE = Path(__file__).resolve().parent
 DB = HERE.parent / "household" / "curebase.db"
 
+
+REGIMEN_QUERY_FILE = HERE / "get_regimen.sql"
+REGIMEN_PHASES_QUERY_FILE = HERE / "get_regimen_phases.sql"
+DRUG_PRICE_QUERY_FILE = HERE / "get_drug_price.sql"
+
 REPRESENTATIVE_WEIGHT_KG = 70
 REPRESENTATIVE_HEIGHT_CM = 170
 REPRESENTATIVE_GFR = 75
@@ -566,25 +571,20 @@ def get_regimen_drug_requirements(regimen_id):
     conn.row_factory = sqlite3.Row
 
     try:
-        regimen = conn.execute("""
-            SELECT regimen_id
-            FROM regimen
-            WHERE regimen_id = ?
-        """, (regimen_id,)).fetchone()
+        regimen_query = REGIMEN_QUERY_FILE.read_text()
+
+        regimen = conn.execute(
+            regimen_query, (regimen_id,)
+        ).fetchone()
 
         if regimen is None:
             raise ValueError(f"Unknown regimen: {regimen_id}")
 
-        phases = conn.execute("""
-            SELECT
-                phase_no,
-                treatment_id,
-                num_cycles,
-                visits_per_cycle
-            FROM regimen_phase
-            WHERE regimen_id = ?
-            ORDER BY phase_no
-        """, (regimen_id,)).fetchall()
+        phases_query = REGIMEN_PHASES_QUERY_FILE.read_text()
+
+        phases = conn.execute(
+            phases_query, (regimen_id,)
+        ).fetchall()
 
         requirements = []
 
@@ -637,6 +637,8 @@ def calculate_illustrative_drug_costs(
     pricing_models = set()
 
     try:
+        drug_price_query = DRUG_PRICE_QUERY_FILE.read_text()
+        
         for requirement in requirements:
             treatment_id = requirement["treatment_id"]
             phase_no = requirement["phase_no"]
@@ -694,36 +696,14 @@ def calculate_illustrative_drug_costs(
                 billing_code
             )
 
-            record = conn.execute("""
-                SELECT DISTINCT
-                    p.record_id,
-                    p.description,
-                    p.negotiated_dollar,
-                    p.negotiated_percentage,
-                    p.pricing_methodology,
-                    p.drug_unit_of_measurement,
-                    p.drug_type_of_measurement,
-                    p.additional_notes,
-                    p.count_raw
-                FROM hospital_price p
-                JOIN hospital_price_code c
-                    ON p.price_id = c.price_id
-                WHERE p.hospital_id = ?
-                    AND p.record_id = ?
-                    AND p.payer_name = ?
-                    AND p.plan_name = ?
-                    AND LOWER(TRIM(p.setting)) IN ('outpatient', 'both')
-                    AND c.code = ?
-                    AND c.code_type = 'HCPCS'
-                    AND p.negotiated_dollar > 0
-                    AND COALESCE(p.modifiers, '') = ''
-            """, (
+            record = conn.execute(drug_price_query, (
                 hospital_id,
                 record_id,
                 payer_name,
                 plan_name,
                 billing_code
             )).fetchone()
+
 
             if record is None:
                 missing_codes.append(code)

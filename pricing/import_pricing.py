@@ -1,12 +1,15 @@
+
 import argparse
 import csv
 import sqlite3
 from pathlib import Path
+from sql_loader import load_queries
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
 DB = ROOT / "household" / "curebase.db"
+QUERY_DIR = HERE / "import_queries"
 
 BATCH_SIZE = 5000
 
@@ -59,14 +62,15 @@ def clean_value(value):
 
 
 def import_prices(conn, prices_file, hospital_id):
+    queries = load_queries(QUERY_DIR / "insert_prices.sql")
+
     columns = ", ".join(PRICE_COLUMNS)
     placeholders = ", ".join(["?"] * len(PRICE_COLUMNS))
 
-    sql = f"""
-        INSERT INTO hospital_price ({columns})
-        VALUES ({placeholders})
-        ON CONFLICT(hospital_id, record_id) DO NOTHING
-    """
+    sql = queries["insert_prices"].format(
+        columns=columns,
+        placeholders=placeholders
+    )
 
     batch = []
     total = 0
@@ -120,20 +124,17 @@ def import_prices(conn, prices_file, hospital_id):
 
 
 def import_codes(conn, codes_file, hospital_id):
-    conn.execute("""
-        CREATE TEMP TABLE staging_price_codes (
-            record_id TEXT NOT NULL,
-            code TEXT NOT NULL,
-            code_type TEXT NOT NULL,
-            code_position INTEGER NOT NULL
-        )
-    """)
+    staging_queries = load_queries(
+        QUERY_DIR / "staging_codes.sql"
+    )
 
-    sql = """
-        INSERT INTO staging_price_codes
-        (record_id, code, code_type, code_position)
-        VALUES (?, ?, ?, ?)
-    """
+    import_queries = load_queries(
+        QUERY_DIR / "import_price_codes.sql"
+    )
+
+    conn.execute(staging_queries["create_staging_table"])
+
+    sql = staging_queries["insert_staging_codes"]
 
     batch = []
     total = 0
@@ -179,19 +180,12 @@ def import_codes(conn, codes_file, hospital_id):
             conn.executemany(sql, batch)
             total += len(batch)
 
-    conn.execute("""
-        CREATE INDEX idx_staging_record_id
-        ON staging_price_codes(record_id)
-    """)
+    conn.execute(staging_queries["create_staging_index"])
 
-    unmatched = conn.execute("""
-        SELECT COUNT(*)
-        FROM staging_price_codes s
-        LEFT JOIN hospital_price p
-            ON s.record_id = p.record_id
-            AND p.hospital_id = ?
-        WHERE p.price_id IS NULL
-    """, (hospital_id,)).fetchone()[0]
+    unmatched = conn.execute(
+        import_queries["check_unmatched_codes"],
+        (hospital_id,)
+    ).fetchone()[0]
 
     if unmatched:
         raise ValueError(
@@ -200,21 +194,14 @@ def import_codes(conn, codes_file, hospital_id):
 
     initial_changes = conn.total_changes
 
-    conn.execute("""
-        INSERT INTO hospital_price_code
-        (price_id, code, code_type, code_position)
-        SELECT p.price_id, s.code, s.code_type, s.code_position
-        FROM staging_price_codes s
-        JOIN hospital_price p
-            ON s.record_id = p.record_id
-            AND p.hospital_id = ?
-        ON CONFLICT(price_id, code, code_type, code_position)
-        DO NOTHING
-    """, (hospital_id,))
+    conn.execute(
+        import_queries["insert_price_codes"],
+        (hospital_id,)
+    )
 
     inserted = conn.total_changes - initial_changes
 
-    conn.execute("DROP TABLE staging_price_codes")
+    conn.execute(staging_queries["drop_staging_table"])
 
     print(f"{hospital_id} billing codes processed: {total:,}")
     print(f"New billing code associations inserted: {inserted:,}")
@@ -253,42 +240,31 @@ def main():
             f"Codes file not found: {codes_file}"
         )
 
+    validation_queries = load_queries(
+        QUERY_DIR / "validate_import.sql"
+    )
+
     conn = sqlite3.connect(DB)
     conn.execute("PRAGMA foreign_keys = ON")
 
     try:
         conn.execute("BEGIN")
 
-        existing_columns = {
-            row[1]
-            for row in conn.execute(
-                "PRAGMA table_info(hospital_price)"
-            )
-        }
 
-        missing = set(PRICE_COLUMNS) - existing_columns
-
-        if missing:
-            raise ValueError(
-                f"Missing hospital_price columns: {sorted(missing)}"
-            )
-
-        hospital = conn.execute("""
-            SELECT hospital_id
-            FROM hospital
-            WHERE hospital_id = ?
-        """, (hospital_id,)).fetchone()
+        hospital = conn.execute(
+            validation_queries["check_hospital"],
+            (hospital_id,)
+        ).fetchone()
 
         if hospital is None:
             raise ValueError(
                 f"{hospital_id} is missing from the hospital table"
             )
 
-        existing = conn.execute("""
-            SELECT COUNT(*)
-            FROM hospital_price
-            WHERE hospital_id = ?
-        """, (hospital_id,)).fetchone()[0]
+        existing = conn.execute(
+            validation_queries["count_existing_prices"],
+            (hospital_id,)
+        ).fetchone()[0]
 
         print(f"Hospital: {hospital_id}")
         print(f"Existing pricing records: {existing:,}")
