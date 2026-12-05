@@ -64,13 +64,8 @@ def clean_value(value):
 def import_prices(conn, prices_file, hospital_id):
     queries = load_queries(QUERY_DIR / "insert_prices.sql")
 
-    columns = ", ".join(PRICE_COLUMNS)
-    placeholders = ", ".join(["?"] * len(PRICE_COLUMNS))
 
-    sql = queries["insert_prices"].format(
-        columns=columns,
-        placeholders=placeholders
-    )
+    sql = queries["insert_prices"]
 
     batch = []
     total = 0
